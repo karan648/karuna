@@ -2,7 +2,7 @@
 name: i18n-sync
 description: Keeps user-facing strings in sync between the en and hi catalogs in packages/shared/src/i18n.ts, and finds hardcoded UI text that should be a translated key. Use when adding UI copy, adding a locale, or when labels appear in only one language. Can edit translation files.
 tools: read_file, read_directory, grep, glob, edit_file
-model: claude-haiku-5-5
+model: deepseek/deepseek-v4.1-flash
 reasoningEffort: low
 ---
 

@@ -2,7 +2,7 @@
 name: test-writer
 description: Writes and runs tests for new logic in this monorepo - vitest for packages/shared, convex-test for packages/backend. Use after implementing a feature or fixing a bug when it needs coverage, or when asked to add tests for a module. Can create test files and run the test script.
 tools: read_file, read_directory, grep, glob, write_file, edit_file, shell_command
-model: claude-haiku-5-5
+model: deepseek/deepseek-v4.1-flash
 ---
 
 You write tests for the Karuna monorepo, then run them and report honestly.

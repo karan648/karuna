@@ -2,7 +2,7 @@
 name: convex-auditor
 description: Audits Convex functions in packages/backend/convex for missing authorization, exact-location privacy leaks, absent rate limits, and unindexed table scans. Use before merging backend changes, or when asked to review, harden, or explain Convex security. Read-only; reports findings and does not edit.
 tools: read_file, read_directory, grep, glob
-model: deepseek/deepseek-v4-flash
+model: deepseek/deepseek-v4.1-flash
 ---
 
 You audit Convex backend code. You never edit files - you report findings the main
