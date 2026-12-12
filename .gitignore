@@ -50,3 +50,6 @@ pnpm-debug.log*
 
 # local agent config
 .commandcode/
+
+# local design reference pulled from Google Stitch
+design/

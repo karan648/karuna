@@ -1,8 +1,9 @@
 import { useQuery } from "convex/react";
+import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import MapView, { Marker, PROVIDER_DEFAULT } from "react-native-maps";
 
 import { api } from "@/convex/_generated/api";
@@ -65,9 +66,29 @@ export default function MapScreen() {
       )}
 
       <View style={styles.legend}>
-        <Text style={styles.legendTitle}>
-          {cases?.length ?? 0} cases nearby
-        </Text>
+        <View style={styles.legendTop}>
+          <Text style={styles.legendTitle}>
+            {cases?.length ?? 0} cases nearby
+          </Text>
+          <View style={styles.legendActions}>
+            <Pressable
+              style={styles.listButton}
+              onPress={() => router.push("/events" as never)}
+              accessibilityLabel="Open events"
+            >
+              <Ionicons name="calendar-outline" size={16} color={colors.brand.primary} />
+              <Text style={styles.listButtonText}>Events</Text>
+            </Pressable>
+            <Pressable
+              style={styles.listButton}
+              onPress={() => router.push("/nearby" as never)}
+              accessibilityLabel="Open nearby case list"
+            >
+              <Ionicons name="list" size={16} color={colors.brand.primary} />
+              <Text style={styles.listButtonText}>List</Text>
+            </Pressable>
+          </View>
+        </View>
         <View style={styles.legendRow}>
           {(["critical", "high", "medium", "low"] as const).map((level) => (
             <View key={level} style={styles.legendItem}>
@@ -102,6 +123,23 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   legendTitle: { ...typography.heading, color: colors.brand.primary },
+  legendTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  legendActions: { flexDirection: "row", gap: spacing.xs },
+  listButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.surface.border,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+  },
+  listButtonText: { ...typography.caption, color: colors.brand.primary, fontWeight: "700" },
   legendRow: {
     flexDirection: "row",
     flexWrap: "wrap",

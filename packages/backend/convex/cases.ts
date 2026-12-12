@@ -1,58 +1,52 @@
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 
+import type { Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
-import { canSeeExactLocation, getCurrentUser, requireUser } from "./lib/authz";
+import {
+  canManageCase,
+  canSeeExactLocation,
+  getCurrentUser,
+  requireCaseManager,
+  requireUser,
+} from "./lib/authz";
+import { nextCaseCode } from "./lib/caseCode";
+import { toPublicCaseContact } from "./lib/caseContacts";
 import { rateLimiter } from "./lib/rateLimits";
 import { indexCase, reindexCase, toPublicCase } from "./lib/caseIndex";
-import { fuzzGeo } from "@karuna/shared";
-
-const geoPoint = v.object({ lat: v.number(), lng: v.number() });
-
-const species = v.union(
-  v.literal("dog"),
-  v.literal("cat"),
-  v.literal("cow"),
-  v.literal("bird"),
-  v.literal("other"),
-);
-
-const urgency = v.union(
-  v.literal("critical"),
-  v.literal("high"),
-  v.literal("medium"),
-  v.literal("low"),
-);
-
-const caseStatus = v.union(
-  v.literal("open"),
-  v.literal("assigned"),
-  v.literal("in_progress"),
-  v.literal("rescued"),
-  v.literal("closed_unresolved"),
-  v.literal("closed_duplicate"),
-);
+import { caseStatus, condition, geoPoint, species, urgency } from "./lib/validators";
+import { enqueueUserNotification } from "./notifications";
+import { CASE_STATUS_META, fuzzGeo } from "@karuna/shared";
 
 export const create = mutation({
   args: {
     title: v.string(),
     description: v.string(),
     species,
-    condition: v.union(
-      v.literal("injured"),
-      v.literal("sick"),
-      v.literal("starving"),
-      v.literal("abandoned"),
-      v.literal("trapped"),
-      v.literal("abuse"),
-    ),
+    condition,
     urgency,
     photoIds: v.array(v.id("_storage")),
     geo: geoPoint,
     address: v.string(),
     cityId: v.optional(v.id("cities")),
+    areaId: v.optional(v.id("areas")),
     landmark: v.optional(v.string()),
     anonymous: v.boolean(),
+    geoSource: v.optional(v.union(v.literal("gps"), v.literal("manual"))),
+    reporterPhone: v.optional(v.string()),
+    backupPhone: v.optional(v.string()),
+    contacts: v.optional(
+      v.array(
+        v.object({
+          kind: v.union(v.literal("registered"), v.literal("unregistered")),
+          userId: v.optional(v.id("users")),
+          name: v.string(),
+          phone: v.string(),
+          backupPhone: v.optional(v.string()),
+          label: v.optional(v.string()),
+        }),
+      ),
+    ),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -75,6 +69,32 @@ export const create = mutation({
       throw new ConvexError({ code: "INVALID", message: "Invalid coordinates." });
     }
 
+    const extraContacts = args.contacts ?? [];
+    if (extraContacts.length > 10) {
+      throw new ConvexError({ code: "INVALID", message: "Up to 10 contacts are allowed." });
+    }
+    for (const contact of extraContacts) {
+      if (contact.phone.trim().length < 6) {
+        throw new ConvexError({ code: "INVALID", message: "Add a reachable phone number." });
+      }
+      if (contact.kind === "registered") {
+        if (contact.userId === undefined) {
+          throw new ConvexError({ code: "INVALID", message: "Pick a registered member." });
+        }
+        if ((await ctx.db.get(contact.userId)) === null) {
+          throw new ConvexError({ code: "NOT_FOUND", message: "Member not found." });
+        }
+      } else if (contact.name.trim().length < 2) {
+        throw new ConvexError({ code: "INVALID", message: "Add a name for each contact." });
+      }
+    }
+    if (args.reporterPhone !== undefined && args.reporterPhone.trim().length < 6) {
+      throw new ConvexError({ code: "INVALID", message: "Add a reachable phone number." });
+    }
+
+    const caseCode = await nextCaseCode(ctx, args.areaId);
+    const now = Date.now();
+
     const caseId = await ctx.db.insert("cases", {
       title: args.title.trim().slice(0, 120),
       description: args.description.trim().slice(0, 2000),
@@ -84,12 +104,61 @@ export const create = mutation({
       photoIds: args.photoIds,
       geo: args.geo,
       geoFuzzed: fuzzGeo(args.geo),
+      geoSource: args.geoSource ?? "gps",
       address: args.address.trim().slice(0, 240),
       cityId: args.cityId,
+      areaId: args.areaId,
       landmark: args.landmark?.trim().slice(0, 160),
       reporterId: user._id,
       anonymous: args.anonymous,
-      status: "open",
+      caseCode,
+      status: "reported",
+      lastActivityAt: now,
+    });
+
+    if (args.reporterPhone !== undefined) {
+      const phone = args.reporterPhone.trim().slice(0, 24);
+      await ctx.db.insert("caseContacts", {
+        caseId,
+        kind: "reporter",
+        userId: user._id,
+        name: user.name?.trim().slice(0, 80) || "Reporter",
+        phone,
+        backupPhone: args.backupPhone?.trim().slice(0, 24),
+        notifyOnUpdate: true,
+        addedBy: user._id,
+      });
+      if (user.phone === undefined) await ctx.db.patch(user._id, { phone });
+    }
+
+    for (const contact of extraContacts) {
+      const member =
+        contact.kind === "registered" && contact.userId !== undefined
+          ? await ctx.db.get(contact.userId)
+          : null;
+      const name =
+        contact.name.trim().slice(0, 80) ||
+        member?.name?.trim().slice(0, 80) ||
+        "Karuna member";
+
+      await ctx.db.insert("caseContacts", {
+        caseId,
+        kind: contact.kind,
+        userId: contact.kind === "registered" ? contact.userId : undefined,
+        name,
+        phone: contact.phone.trim().slice(0, 24),
+        backupPhone: contact.backupPhone?.trim().slice(0, 24),
+        label: contact.label?.trim().slice(0, 80),
+        notifyOnUpdate: true,
+        addedBy: user._id,
+      });
+    }
+
+    await ctx.db.insert("caseUpdates", {
+      caseId,
+      authorId: user._id,
+      kind: "created",
+      body: `Case ${caseCode} reported at ${args.address.trim().slice(0, 160)}.`,
     });
 
     const created = await ctx.db.get(caseId);
@@ -107,21 +176,115 @@ export const getById = query({
 
     const user = await getCurrentUser(ctx);
     const exact = await canSeeExactLocation(ctx, caseDoc, user);
-    const reporter = await ctx.db.get(caseDoc.reporterId);
+    const canManage = await canManageCase(ctx, caseDoc, user);
 
-    return {
-      ...toPublicCase(caseDoc, exact),
-      reporter: caseDoc.anonymous && !exact ? null : reporter,
-      commitments: await ctx.db
+    const [
+      reporter,
+      contacts,
+      commentRows,
+      pledgeRows,
+      bookmark,
+      animal,
+      commitments,
+      updates,
+      assignedOrg,
+    ] = await Promise.all([
+      ctx.db.get(caseDoc.reporterId),
+      ctx.db
+        .query("caseContacts")
+        .withIndex("by_case", (q) => q.eq("caseId", caseId))
+        .collect(),
+      ctx.db
+        .query("comments")
+        .withIndex("by_target", (q) =>
+          q.eq("targetType", "case").eq("targetId", caseId),
+        )
+        .order("desc")
+        .take(30),
+      ctx.db
+        .query("pledges")
+        .withIndex("by_case", (q) => q.eq("caseId", caseId))
+        .collect(),
+      user === null
+        ? Promise.resolve(null)
+        : ctx.db
+            .query("caseBookmarks")
+            .withIndex("by_case_and_user", (q) =>
+              q.eq("caseId", caseId).eq("userId", user._id),
+            )
+            .unique(),
+      caseDoc.animalId ? ctx.db.get(caseDoc.animalId) : Promise.resolve(null),
+      ctx.db
         .query("caseCommitments")
         .withIndex("by_case", (q) => q.eq("caseId", caseId))
         .collect(),
-      updates: await ctx.db
+      ctx.db
         .query("caseUpdates")
         .withIndex("by_case", (q) => q.eq("caseId", caseId))
         .order("desc")
         .take(50),
-      assignedOrg: caseDoc.assignedOrgId ? await ctx.db.get(caseDoc.assignedOrgId) : null,
+      caseDoc.assignedOrgId
+        ? ctx.db.get(caseDoc.assignedOrgId)
+        : Promise.resolve(null),
+    ]);
+
+    const comments = await Promise.all(
+      commentRows.map(async (comment) => {
+        const author = await ctx.db.get(comment.authorId);
+        const reaction =
+          user === null
+            ? null
+            : await ctx.db
+                .query("reactions")
+                .withIndex("by_user_and_target", (q) =>
+                  q
+                    .eq("userId", user._id)
+                    .eq("targetType", "comment")
+                    .eq("targetId", comment._id),
+                )
+                .unique();
+        return {
+          ...comment,
+          author: {
+            _id: author?._id,
+            name: author?.name,
+            handle: author?.handle,
+            image: author?.image,
+          },
+          likedByMe: reaction !== null,
+        };
+      }),
+    );
+
+    const activePledges = pledgeRows.filter((pledge) => pledge.status !== "cancelled");
+    const myPledge =
+      user === null
+        ? null
+        : (pledgeRows.find((pledge) => pledge.userId === user._id) ?? null);
+
+    return {
+      ...toPublicCase(caseDoc, exact),
+      reporter: caseDoc.anonymous && !exact ? null : reporter,
+      canManage,
+      contacts: contacts.map((contact) =>
+        toPublicCaseContact(contact, {
+          canSeePhones: exact,
+          canManage,
+          viewerId: user?._id,
+        }),
+      ),
+      comments,
+      pledgeTotalMinor: activePledges.reduce(
+        (sum, pledge) => sum + pledge.amountMinor,
+        0,
+      ),
+      pledgeCount: activePledges.length,
+      myPledge,
+      bookmarked: bookmark !== null,
+      animal,
+      commitments,
+      updates,
+      assignedOrg,
     };
   },
 });
@@ -137,6 +300,7 @@ export const inViewport = query({
     status: v.optional(caseStatus),
     urgency: v.optional(urgency),
     species: v.optional(species),
+    areaId: v.optional(v.id("areas")),
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -157,7 +321,8 @@ export const inViewport = query({
         c.geo.lng <= args.ne.lng &&
         c.geo.lng >= args.sw.lng &&
         (args.urgency === undefined || c.urgency === args.urgency) &&
-        (args.species === undefined || c.species === args.species),
+        (args.species === undefined || c.species === args.species) &&
+        (args.areaId === undefined || c.areaId === args.areaId),
     );
 
     const truncated = inBox.length > limit;
@@ -181,6 +346,7 @@ export const nearby = query({
     status: v.optional(caseStatus),
     urgency: v.optional(urgency),
     species: v.optional(species),
+    areaId: v.optional(v.id("areas")),
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -199,7 +365,8 @@ export const nearby = query({
         Math.abs(c.geo.lng - args.center.lng) <= lngDelta &&
         (args.status === undefined || c.status === args.status) &&
         (args.urgency === undefined || c.urgency === args.urgency) &&
-        (args.species === undefined || c.species === args.species),
+        (args.species === undefined || c.species === args.species) &&
+        (args.areaId === undefined || c.areaId === args.areaId),
     );
 
     return await Promise.all(
@@ -256,17 +423,50 @@ export const assignToOrg = mutation({
     await ctx.db.patch(args.caseId, {
       assignedOrgId: args.orgId,
       assignedUserId: user._id,
-      status: "assigned",
+      status: "dispatching",
+      lastActivityAt: Date.now(),
     });
 
     await ctx.db.insert("caseUpdates", {
       caseId: args.caseId,
       authorId: user._id,
-      kind: "status_change",
+      kind: "assignment",
       statusFrom: caseDoc.status,
-      statusTo: "assigned",
+      statusTo: "dispatching",
       body: "Assigned to an organization.",
     });
+
+    if (caseDoc.reporterId !== user._id) {
+      await enqueueUserNotification(ctx, {
+        userId: caseDoc.reporterId,
+        category: "my_case",
+        kind: "assignment",
+        title: "Responder assigned",
+        body: `"${caseDoc.title}" is now with an organisation.`,
+        caseId: args.caseId,
+        actorId: user._id,
+        link: `/cases/${args.caseId}`,
+      });
+    }
+
+    const members = await ctx.db
+      .query("orgMembers")
+      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+      .collect();
+
+    for (const member of members) {
+      if (member.status !== "active" || member.userId === user._id) continue;
+      await enqueueUserNotification(ctx, {
+        userId: member.userId,
+        category: "rescue",
+        kind: "assignment",
+        title: "New case in your queue",
+        body: caseDoc.title,
+        caseId: args.caseId,
+        actorId: user._id,
+        link: `/cases/${args.caseId}`,
+      });
+    }
 
     const updated = await ctx.db.get(args.caseId);
     if (updated !== null) await reindexCase(ctx, updated);
@@ -277,42 +477,40 @@ export const setStatus = mutation({
   args: {
     caseId: v.id("cases"),
     status: caseStatus,
+    customStatus: v.optional(v.string()),
     note: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
     const caseDoc = await ctx.db.get(args.caseId);
     if (caseDoc === null) {
       throw new ConvexError({ code: "NOT_FOUND", message: "Case not found." });
     }
+    const user = await requireCaseManager(ctx, caseDoc);
 
-    const isReporter = caseDoc.reporterId === user._id;
-    const isAssignee = caseDoc.assignedUserId === user._id;
-    const isStaff = user.role === "moderator" || user.role === "admin";
-
-    let isOrgResponder = false;
-    if (caseDoc.assignedOrgId !== undefined) {
-      const membership = await ctx.db
-        .query("orgMembers")
-        .withIndex("by_org_and_user", (q) =>
-          q.eq("orgId", caseDoc.assignedOrgId!).eq("userId", user._id),
-        )
-        .unique();
-      isOrgResponder =
-        membership !== null &&
-        membership.status === "active" &&
-        membership.role !== "member";
+    if (args.status === "other" && (args.customStatus ?? "").trim().length === 0) {
+      throw new ConvexError({
+        code: "INVALID",
+        message: "Add a custom status.",
+      });
     }
 
-    if (!isReporter && !isAssignee && !isStaff && !isOrgResponder) {
-      throw new ConvexError({ code: "FORBIDDEN", message: "You cannot update this case." });
-    }
-
-    const terminal = ["rescued", "closed_unresolved", "closed_duplicate"].includes(args.status);
+    const terminal = [
+      "resolved",
+      "unable_to_locate",
+      "duplicate_report",
+      "foster_care",
+      "deceased",
+      "closed_unresolved",
+      "other",
+    ].includes(args.status);
+    const now = Date.now();
 
     await ctx.db.patch(args.caseId, {
       status: args.status,
-      resolvedAt: terminal ? Date.now() : undefined,
+      customStatus:
+        args.status === "other" ? args.customStatus!.trim().slice(0, 120) : undefined,
+      closedAt: terminal ? now : undefined,
+      lastActivityAt: now,
     });
 
     await ctx.db.insert("caseUpdates", {
@@ -323,6 +521,39 @@ export const setStatus = mutation({
       statusTo: args.status,
       body: args.note?.trim().slice(0, 1000),
     });
+
+    const recipients = new Set<Id<"users">>([caseDoc.reporterId]);
+    if (caseDoc.assignedUserId !== undefined) recipients.add(caseDoc.assignedUserId);
+
+    const commitments = await ctx.db
+      .query("caseCommitments")
+      .withIndex("by_case", (q) => q.eq("caseId", args.caseId))
+      .collect();
+
+    for (const commitment of commitments) {
+      if (commitment.status === "accepted" || commitment.status === "fulfilled") {
+        recipients.add(commitment.userId);
+      }
+    }
+    recipients.delete(user._id);
+
+    const statusLabel =
+      args.status === "other"
+        ? args.customStatus?.trim() || CASE_STATUS_META.other.label
+        : CASE_STATUS_META[args.status].label;
+
+    for (const userId of recipients) {
+      await enqueueUserNotification(ctx, {
+        userId,
+        category: "my_case",
+        kind: "status_change",
+        title: `Case ${caseDoc.caseCode} is now ${statusLabel}`,
+        body: caseDoc.title,
+        caseId: args.caseId,
+        actorId: user._id,
+        link: `/cases/${args.caseId}`,
+      });
+    }
 
     const updated = await ctx.db.get(args.caseId);
     if (updated !== null) await reindexCase(ctx, updated);

@@ -1,12 +1,33 @@
 import { v } from "convex/values";
 
+import type { Id } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
+import { nextCaseCode } from "./lib/caseCode";
 import { indexCase } from "./lib/caseIndex";
 import { fuzzGeo } from "@karuna/shared";
 
 const CITIES = [
-  { name: "Bengaluru", state: "Karnataka", lat: 12.9716, lng: 77.5946 },
-  { name: "Mumbai", state: "Maharashtra", lat: 19.076, lng: 72.8777 },
+  {
+    name: "Bengaluru",
+    state: "Karnataka",
+    lat: 12.9716,
+    lng: 77.5946,
+    areas: [
+      { name: "Indiranagar", slug: "indiranagar", lat: 12.9719, lng: 77.6412, radiusKm: 2.5 },
+      { name: "Koramangala", slug: "koramangala", lat: 12.9352, lng: 77.6245, radiusKm: 2.5 },
+    ],
+  },
+  {
+    name: "Mumbai",
+    state: "Maharashtra",
+    lat: 19.076,
+    lng: 72.8777,
+    areas: [
+      { name: "Bandra West", slug: "bandra-west", lat: 19.0607, lng: 72.8362, radiusKm: 3 },
+      { name: "Pali Hill", slug: "pali-hill", lat: 19.0699, lng: 72.833, radiusKm: 1.5 },
+      { name: "Carter Road", slug: "carter-road", lat: 19.065, lng: 72.82, radiusKm: 1.5 },
+    ],
+  },
 ];
 
 const CASE_TEMPLATES = [
@@ -82,7 +103,18 @@ const CASE_TEMPLATES = [
     urgency: "critical",
     landmark: "Bus shelter",
   },
+  {
+    title: "Dog hit by a scooter on the main road",
+    description:
+      "Dragging a hind leg after being clipped by a scooter. Conscious but in pain and lying near the median.",
+    species: "dog",
+    condition: "accident",
+    urgency: "critical",
+    landmark: "Median near the flyover",
+  },
 ];
+
+const CASE_STATUSES = ["reported", "dispatching", "on_site_care"] as const;
 
 /**
  * Dev fixtures so the map is never empty while the UI is being built.
@@ -94,10 +126,22 @@ export const run = internalMutation({
     const perCity = args.casesPerCity ?? 6;
 
     if (args.reset) {
-      const existing = await ctx.db.query("cases").collect();
-      for (const row of existing) await ctx.db.delete(row._id);
-      const existingCities = await ctx.db.query("cities").collect();
-      for (const row of existingCities) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("caseContacts").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("caseBookmarks").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("pledges").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("events").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("caseUpdates").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("caseCommitments").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("comments").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("reactions").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("cases").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("posts").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("notifications").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("orgMembers").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("organizations").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("areas").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("counters").collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("cities").collect()) await ctx.db.delete(row._id);
     }
 
     const seededUsers = await ctx.db.query("users").collect();
@@ -134,13 +178,39 @@ export const run = internalMutation({
           },
         }));
 
+      const cityAreas: { id: Id<"areas">; name: string; lat: number; lng: number }[] = [];
+
+      for (const area of city.areas) {
+        const existingArea = await ctx.db
+          .query("areas")
+          .withIndex("by_slug", (q) => q.eq("slug", area.slug))
+          .unique();
+
+        const areaId =
+          existingArea?._id ??
+          (await ctx.db.insert("areas", {
+            name: area.name,
+            slug: area.slug,
+            cityId,
+            center: { lat: area.lat, lng: area.lng },
+            radiusKm: area.radiusKm,
+            active: true,
+          }));
+
+        cityAreas.push({ id: areaId, name: area.name, lat: area.lat, lng: area.lng });
+      }
+
+      const cityCaseIds: Id<"cases">[] = [];
+
       for (let i = 0; i < perCity; i++) {
         const template = CASE_TEMPLATES[(i + city.name.length) % CASE_TEMPLATES.length]!;
+        const area = cityAreas[i % cityAreas.length]!;
 
-        // Spread points a few km around the city centre.
-        const jitterLat = (Math.sin(i * 2.3 + city.lat) * 0.05);
-        const jitterLng = (Math.cos(i * 1.7 + city.lng) * 0.05);
-        const geo = { lat: city.lat + jitterLat, lng: city.lng + jitterLng };
+        // Spread points around their locality rather than the city centre.
+        const jitterLat = Math.sin(i * 2.3 + area.lat) * 0.01;
+        const jitterLng = Math.cos(i * 1.7 + area.lng) * 0.01;
+        const geo = { lat: area.lat + jitterLat, lng: area.lng + jitterLng };
+        const caseCode = await nextCaseCode(ctx, area.id);
 
         const caseId = await ctx.db.insert("cases", {
           title: template.title,
@@ -148,6 +218,7 @@ export const run = internalMutation({
           species: template.species as "dog" | "cat" | "cow" | "bird" | "other",
           condition: template.condition as
             | "injured"
+            | "accident"
             | "sick"
             | "starving"
             | "abandoned"
@@ -157,18 +228,176 @@ export const run = internalMutation({
           photoIds: [],
           geo,
           geoFuzzed: fuzzGeo(geo),
-          address: `${city.name}, ${city.state}`,
+          geoSource: "gps",
+          address: `${area.name}, ${city.name}`,
           landmark: template.landmark,
           cityId,
+          areaId: area.id,
           reporterId: reporter._id,
           anonymous: false,
-          status: i % 3 === 0 ? "in_progress" : "open",
+          caseCode,
+          status: CASE_STATUSES[i % CASE_STATUSES.length]!,
+          lastActivityAt: now,
         });
 
         const doc = await ctx.db.get(caseId);
         if (doc !== null) await indexCase(ctx, doc);
+        cityCaseIds.push(caseId);
         created++;
       }
+
+      const primaryArea = cityAreas[0]!;
+      const orgSlug = `${city.name.toLowerCase()}-animal-rescue`;
+      const existingOrg = await ctx.db
+        .query("organizations")
+        .withIndex("by_slug", (q) => q.eq("slug", orgSlug))
+        .unique();
+
+      const orgId =
+        existingOrg?._id ??
+        (await ctx.db.insert("organizations", {
+          name: `${city.name} Animal Rescue`,
+          slug: orgSlug,
+          kind: "ngo",
+          about: "Neighbourhood rescue coordination, transport and shelter support.",
+          contact: "+91 98200 11223",
+          cityIds: [cityId],
+          areaIds: cityAreas.map((area) => area.id),
+          address: `${primaryArea.name}, ${city.name}`,
+          geo: { lat: primaryArea.lat, lng: primaryArea.lng },
+          verifiedAt: now,
+          createdBy: reporter._id,
+        }));
+
+      if (existingOrg === null) {
+        await ctx.db.insert("orgMembers", {
+          orgId,
+          userId: reporter._id,
+          role: "owner",
+          status: "active",
+        });
+      }
+
+      await ctx.db.insert("events", {
+        title: "Free anti-rabies vaccination drive",
+        description: "All community feeders and rescuers welcome.",
+        kind: "vaccination_drive",
+        orgId,
+        authorId: reporter._id,
+        areaId: primaryArea.id,
+        cityId,
+        venue: `${primaryArea.name} promenade`,
+        geo: { lat: primaryArea.lat, lng: primaryArea.lng },
+        startsAt: now + 2 * 24 * 60 * 60 * 1000,
+        endsAt: now + 2 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000,
+        publishedAt: now,
+      });
+
+      const firstCaseId = cityCaseIds[0];
+
+      if (firstCaseId !== undefined) {
+        await ctx.db.insert("caseContacts", {
+          caseId: firstCaseId,
+          kind: "reporter",
+          userId: reporter._id,
+          name: reporter.name ?? "Seed reporter",
+          phone: "+91 98201 55432",
+          backupPhone: "+91 98204 11223",
+          notifyOnUpdate: true,
+          addedBy: reporter._id,
+        });
+        await ctx.db.insert("caseContacts", {
+          caseId: firstCaseId,
+          kind: "unregistered",
+          name: "Rohan (gate guard)",
+          phone: "+91 98190 33445",
+          label: "On-site contact",
+          notifyOnUpdate: false,
+          addedBy: reporter._id,
+        });
+        await ctx.db.insert("caseBookmarks", {
+          caseId: firstCaseId,
+          userId: reporter._id,
+        });
+        await ctx.db.insert("pledges", {
+          caseId: firstCaseId,
+          userId: reporter._id,
+          amountMinor: 250_000,
+          currency: "INR",
+          status: "pledged",
+        });
+      }
+
+      const postId = await ctx.db.insert("posts", {
+        authorId: reporter._id,
+        kind: "community",
+        category: "first_aid_tip",
+        body: "Keep a clean towel, a carrier and a spare leash in the car. The first ten minutes matter most.",
+        areaId: primaryArea.id,
+        cityId,
+        likeCount: 2,
+        commentCount: 1,
+        visibility: "public",
+      });
+
+      await ctx.db.insert("posts", {
+        authorId: reporter._id,
+        orgId,
+        kind: "announcement",
+        category: "shelter_update",
+        body: "Shelter intake is open for injured strays this weekend. Call ahead before transport.",
+        areaId: primaryArea.id,
+        cityId,
+        likeCount: 1,
+        commentCount: 0,
+        visibility: "public",
+      });
+
+      if (firstCaseId !== undefined) {
+        await ctx.db.insert("posts", {
+          authorId: reporter._id,
+          kind: "resolution",
+          caseId: firstCaseId,
+          body: "Resolved: the injured dog was picked up, treated, and is resting at the shelter.",
+          areaId: primaryArea.id,
+          cityId,
+          likeCount: 3,
+          commentCount: 0,
+          visibility: "public",
+        });
+      }
+
+      const commentId = await ctx.db.insert("comments", {
+        targetType: "post",
+        targetId: postId,
+        authorId: reporter._id,
+        body: "Adding a spare leash and a bottle of water to my kit today.",
+        likeCount: 1,
+      });
+
+      await ctx.db.insert("reactions", {
+        userId: reporter._id,
+        targetType: "post",
+        targetId: postId,
+        kind: "care",
+      });
+      await ctx.db.insert("reactions", {
+        userId: reporter._id,
+        targetType: "comment",
+        targetId: commentId,
+        kind: "care",
+      });
+
+      await ctx.db.insert("notifications", {
+        userId: reporter._id,
+        category: "rescue",
+        kind: "reminder",
+        title: "Pickup reminder",
+        body: `A case in ${primaryArea.name} is waiting for transport.`,
+        caseId: firstCaseId,
+        link: firstCaseId ? `/cases/${firstCaseId}` : undefined,
+        readAt: undefined,
+      });
     }
 
     return { created, at: now };

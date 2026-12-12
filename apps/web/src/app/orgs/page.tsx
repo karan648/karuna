@@ -9,6 +9,7 @@ const KIND_LABEL: Record<string, string> = {
   ngo: "NGO",
   shelter: "Shelter",
   clinic: "Clinic",
+  hospital: "Hospital",
   collective: "Collective",
 };
 

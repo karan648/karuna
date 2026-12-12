@@ -3,6 +3,7 @@ export type Species = (typeof SPECIES)[number];
 
 export const CONDITIONS = [
   "injured",
+  "accident",
   "sick",
   "starving",
   "abandoned",
@@ -15,12 +16,18 @@ export const URGENCIES = ["critical", "high", "medium", "low"] as const;
 export type Urgency = (typeof URGENCIES)[number];
 
 export const CASE_STATUSES = [
-  "open",
-  "assigned",
-  "in_progress",
-  "rescued",
+  "reported",
+  "dispatching",
+  "on_site_care",
+  "in_transit",
+  "admitted",
+  "resolved",
+  "unable_to_locate",
+  "duplicate_report",
+  "foster_care",
+  "deceased",
   "closed_unresolved",
-  "closed_duplicate",
+  "other",
 ] as const;
 export type CaseStatus = (typeof CASE_STATUSES)[number];
 
@@ -37,11 +44,43 @@ export type CommitmentKind = (typeof COMMITMENT_KINDS)[number];
 export const COMMITMENT_STATUSES = ["offered", "accepted", "declined", "fulfilled"] as const;
 export type CommitmentStatus = (typeof COMMITMENT_STATUSES)[number];
 
-export const ORG_KINDS = ["ngo", "shelter", "clinic", "collective"] as const;
+export const ORG_KINDS = ["ngo", "shelter", "clinic", "hospital", "collective"] as const;
 export type OrgKind = (typeof ORG_KINDS)[number];
 
 export const ORG_ROLES = ["owner", "admin", "responder", "member"] as const;
 export type OrgRole = (typeof ORG_ROLES)[number];
+
+export const ACCOUNT_TYPES = ["individual", "organization"] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const CASE_CONTACT_KINDS = ["reporter", "registered", "unregistered"] as const;
+export type CaseContactKind = (typeof CASE_CONTACT_KINDS)[number];
+
+export const POST_KINDS = ["case_update", "resolution", "announcement", "community"] as const;
+export type PostKind = (typeof POST_KINDS)[number];
+
+export const POST_CATEGORIES = [
+  "first_aid_tip",
+  "shelter_update",
+  "community_discussion",
+  "vaccination_drive",
+] as const;
+export type PostCategory = (typeof POST_CATEGORIES)[number];
+
+export const EVENT_KINDS = [
+  "vaccination_drive",
+  "adoption_drive",
+  "awareness",
+  "fundraiser",
+  "other",
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export const PLEDGE_STATUSES = ["pledged", "paid", "cancelled", "refunded"] as const;
+export type PledgeStatus = (typeof PLEDGE_STATUSES)[number];
+
+export const NOTIFICATION_CATEGORIES = ["my_case", "rescue", "system"] as const;
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
 export const ANIMAL_STATUSES = [
   "shelter",
@@ -67,15 +106,21 @@ export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "en";
 
 export const ACTIVE_CASE_STATUSES = [
-  "open",
-  "assigned",
-  "in_progress",
+  "reported",
+  "dispatching",
+  "on_site_care",
+  "in_transit",
+  "admitted",
 ] as const satisfies readonly CaseStatus[];
 
 export const TERMINAL_CASE_STATUSES = [
-  "rescued",
+  "resolved",
+  "unable_to_locate",
+  "duplicate_report",
+  "foster_care",
+  "deceased",
   "closed_unresolved",
-  "closed_duplicate",
+  "other",
 ] as const satisfies readonly CaseStatus[];
 
 export function isActiveCase(status: CaseStatus): boolean {

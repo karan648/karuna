@@ -1,10 +1,12 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 
+import type { Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { vGoogleProfile } from "@convex-dev/auth/methods/google/server";
 import { requireUser } from "./lib/authz";
 import { uniqueHandle } from "./lib/handles";
+import { accountType, locale } from "./lib/validators";
 
 export const createUserFromGoogle = internalMutation({
   args: {
@@ -74,8 +76,12 @@ export const updateProfile = mutation({
   args: {
     name: v.optional(v.string()),
     bio: v.optional(v.string()),
-    locale: v.optional(v.union(v.literal("en"), v.literal("hi"))),
+    locale: v.optional(locale),
     homeCityId: v.optional(v.id("cities")),
+    homeAreaId: v.optional(v.id("areas")),
+    accountType: v.optional(accountType),
+    phone: v.optional(v.string()),
+    backupPhone: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -84,13 +90,35 @@ export const updateProfile = mutation({
       name?: string;
       bio?: string;
       locale?: "en" | "hi";
-      homeCityId?: (typeof args)["homeCityId"];
+      homeCityId?: Id<"cities">;
+      homeAreaId?: Id<"areas">;
+      accountType?: "individual" | "organization";
+      phone?: string;
+      backupPhone?: string;
     } = {};
 
     if (args.name !== undefined) patch.name = args.name.trim().slice(0, 80);
     if (args.bio !== undefined) patch.bio = args.bio.trim().slice(0, 280);
     if (args.locale !== undefined) patch.locale = args.locale;
     if (args.homeCityId !== undefined) patch.homeCityId = args.homeCityId;
+    if (args.homeAreaId !== undefined) {
+      if ((await ctx.db.get(args.homeAreaId)) === null) {
+        throw new ConvexError({ code: "NOT_FOUND", message: "Area not found." });
+      }
+      patch.homeAreaId = args.homeAreaId;
+    }
+    if (args.accountType !== undefined) patch.accountType = args.accountType;
+    if (args.phone !== undefined) {
+      const phone = args.phone.trim().slice(0, 24);
+      if (phone.length > 0 && phone.length < 6) {
+        throw new ConvexError({ code: "INVALID", message: "Add a valid phone number." });
+      }
+      patch.phone = phone.length > 0 ? phone : undefined;
+    }
+    if (args.backupPhone !== undefined) {
+      const phone = args.backupPhone.trim().slice(0, 24);
+      patch.backupPhone = phone.length > 0 ? phone : undefined;
+    }
 
     if (Object.keys(patch).length > 0) await ctx.db.patch(user._id, patch);
   },
@@ -99,19 +127,57 @@ export const updateProfile = mutation({
 export const completeOnboarding = mutation({
   args: {
     name: v.string(),
-    locale: v.union(v.literal("en"), v.literal("hi")),
+    locale,
     homeCityId: v.optional(v.id("cities")),
+    homeAreaId: v.optional(v.id("areas")),
+    accountType: v.optional(accountType),
+    phone: v.optional(v.string()),
+    backupPhone: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     const handle = user.handle ?? (await uniqueHandle(ctx, args.name, user._id));
+
+    if (args.homeAreaId !== undefined && (await ctx.db.get(args.homeAreaId)) === null) {
+      throw new ConvexError({ code: "NOT_FOUND", message: "Area not found." });
+    }
+
+    const phone = args.phone?.trim().slice(0, 24);
 
     await ctx.db.patch(user._id, {
       name: args.name.trim().slice(0, 80),
       handle,
       locale: args.locale,
       homeCityId: args.homeCityId,
+      homeAreaId: args.homeAreaId,
+      accountType: args.accountType,
+      phone: phone !== undefined && phone.length > 0 ? phone : undefined,
+      backupPhone: args.backupPhone?.trim().slice(0, 24),
       onboardedAt: Date.now(),
     });
+  },
+});
+
+export const setNotificationsPrompted = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    await ctx.db.patch(user._id, { notificationsPromptedAt: Date.now() });
+  },
+});
+
+/**
+ * Phone OTP is intentionally not wired until an SMS provider is configured.
+ * The profile phone can still be collected and used as a case contact.
+ */
+export const requestPhoneVerification = mutation({
+  args: { phone: v.string() },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const phone = args.phone.trim().slice(0, 24);
+    if (phone.length < 6) {
+      throw new ConvexError({ code: "INVALID", message: "Add a valid phone number." });
+    }
+    return { sent: false as const, reason: "not_configured" as const };
   },
 });

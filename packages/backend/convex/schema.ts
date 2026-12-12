@@ -1,42 +1,35 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-const locale = v.union(v.literal("en"), v.literal("hi"));
-
-const geoPoint = v.object({ lat: v.number(), lng: v.number() });
-
-const species = v.union(
-  v.literal("dog"),
-  v.literal("cat"),
-  v.literal("cow"),
-  v.literal("bird"),
-  v.literal("other"),
-);
-
-const urgency = v.union(
-  v.literal("critical"),
-  v.literal("high"),
-  v.literal("medium"),
-  v.literal("low"),
-);
-
-const caseStatus = v.union(
-  v.literal("open"),
-  v.literal("assigned"),
-  v.literal("in_progress"),
-  v.literal("rescued"),
-  v.literal("closed_unresolved"),
-  v.literal("closed_duplicate"),
-);
-
-const targetType = v.union(
-  v.literal("case"),
-  v.literal("post"),
-  v.literal("tip"),
-  v.literal("animal"),
-  v.literal("org"),
-  v.literal("user"),
-);
+import {
+  accountType,
+  adoptionStatus,
+  animalSex,
+  animalSize,
+  animalStatus,
+  caseContactKind,
+  caseStatus,
+  caseUpdateKind,
+  commitmentKind,
+  commitmentStatus,
+  condition,
+  contentReportStatus,
+  eventKind,
+  geoPoint,
+  locale,
+  notificationCategory,
+  orgKind,
+  orgMemberStatus,
+  orgRole,
+  pledgeStatus,
+  postCategory,
+  postKind,
+  postVisibility,
+  reactionKind,
+  species,
+  targetType,
+  urgency,
+} from "./lib/validators";
 
 export default defineSchema({
   users: defineTable({
@@ -47,6 +40,12 @@ export default defineSchema({
     bio: v.optional(v.string()),
     locale: v.optional(locale),
     homeCityId: v.optional(v.id("cities")),
+    homeAreaId: v.optional(v.id("areas")),
+    phone: v.optional(v.string()),
+    backupPhone: v.optional(v.string()),
+    phoneVerifiedAt: v.optional(v.number()),
+    accountType: v.optional(accountType),
+    notificationsPromptedAt: v.optional(v.number()),
     carePoints: v.optional(v.number()),
     role: v.optional(
       v.union(v.literal("member"), v.literal("moderator"), v.literal("admin")),
@@ -55,7 +54,9 @@ export default defineSchema({
   })
     .index("by_handle", ["handle"])
     .index("by_email", ["email"])
-    .index("by_homeCity", ["homeCityId"]),
+    .index("by_homeCity", ["homeCityId"])
+    .index("by_homeArea", ["homeAreaId"])
+    .index("by_phone", ["phone"]),
 
   cities: defineTable({
     name: v.string(),
@@ -65,20 +66,46 @@ export default defineSchema({
     ward: v.optional(v.string()),
   }).index("by_name", ["name"]),
 
+  areas: defineTable({
+    name: v.string(),
+    slug: v.string(),
+    cityId: v.id("cities"),
+    center: geoPoint,
+    radiusKm: v.number(),
+    active: v.boolean(),
+    createdBy: v.optional(v.id("users")),
+  })
+    .index("by_slug", ["slug"])
+    .index("by_city", ["cityId"]),
+
+  counters: defineTable({
+    name: v.string(),
+    value: v.number(),
+  }).index("by_name", ["name"]),
+
+  phoneVerifications: defineTable({
+    userId: v.id("users"),
+    phone: v.string(),
+    codeHash: v.string(),
+    expiresAt: v.number(),
+    attempts: v.number(),
+    consumedAt: v.optional(v.number()),
+  })
+    .index("by_user", ["userId"])
+    .index("by_phone", ["phone"]),
+
   organizations: defineTable({
     name: v.string(),
     slug: v.string(),
-    kind: v.union(
-      v.literal("ngo"),
-      v.literal("shelter"),
-      v.literal("clinic"),
-      v.literal("collective"),
-    ),
+    kind: orgKind,
     about: v.string(),
     logoId: v.optional(v.id("_storage")),
     contact: v.string(),
     website: v.optional(v.string()),
     cityIds: v.array(v.id("cities")),
+    areaIds: v.optional(v.array(v.id("areas"))),
+    address: v.optional(v.string()),
+    geo: v.optional(geoPoint),
     verifiedAt: v.optional(v.number()),
     createdBy: v.id("users"),
   })
@@ -88,13 +115,8 @@ export default defineSchema({
   orgMembers: defineTable({
     orgId: v.id("organizations"),
     userId: v.id("users"),
-    role: v.union(
-      v.literal("owner"),
-      v.literal("admin"),
-      v.literal("responder"),
-      v.literal("member"),
-    ),
-    status: v.union(v.literal("invited"), v.literal("active")),
+    role: orgRole,
+    status: orgMemberStatus,
   })
     .index("by_org", ["orgId"])
     .index("by_user", ["userId"])
@@ -104,47 +126,53 @@ export default defineSchema({
     title: v.string(),
     description: v.string(),
     species,
-    condition: v.union(
-      v.literal("injured"),
-      v.literal("sick"),
-      v.literal("starving"),
-      v.literal("abandoned"),
-      v.literal("trapped"),
-      v.literal("abuse"),
-    ),
+    condition,
     urgency,
     photoIds: v.array(v.id("_storage")),
     geo: geoPoint,
     geoFuzzed: geoPoint,
+    geoSource: v.optional(v.union(v.literal("gps"), v.literal("manual"))),
     address: v.string(),
     cityId: v.optional(v.id("cities")),
+    areaId: v.optional(v.id("areas")),
     landmark: v.optional(v.string()),
     reporterId: v.id("users"),
     anonymous: v.boolean(),
+    caseCode: v.string(),
     status: caseStatus,
+    customStatus: v.optional(v.string()),
+    lastActivityAt: v.optional(v.number()),
     assignedOrgId: v.optional(v.id("organizations")),
     assignedUserId: v.optional(v.id("users")),
     animalId: v.optional(v.id("animals")),
     duplicateOf: v.optional(v.id("cases")),
-    resolvedAt: v.optional(v.number()),
+    closedAt: v.optional(v.number()),
   })
     .index("by_status_and_urgency", ["status", "urgency"])
     .index("by_reporter", ["reporterId"])
     .index("by_city_and_status", ["cityId", "status"])
-    .index("by_assignedOrg", ["assignedOrgId"]),
+    .index("by_assignedOrg", ["assignedOrgId"])
+    .index("by_caseCode", ["caseCode"])
+    .index("by_area_and_status", ["areaId", "status"]),
+
+  caseContacts: defineTable({
+    caseId: v.id("cases"),
+    kind: caseContactKind,
+    userId: v.optional(v.id("users")),
+    name: v.string(),
+    phone: v.string(),
+    backupPhone: v.optional(v.string()),
+    label: v.optional(v.string()),
+    notifyOnUpdate: v.boolean(),
+    addedBy: v.id("users"),
+  })
+    .index("by_case", ["caseId"])
+    .index("by_user", ["userId"]),
 
   caseUpdates: defineTable({
     caseId: v.id("cases"),
     authorId: v.id("users"),
-    kind: v.union(
-      v.literal("note"),
-      v.literal("status_change"),
-      v.literal("photo"),
-      v.literal("vet_visit"),
-      v.literal("expense"),
-      v.literal("release"),
-      v.literal("adoption"),
-    ),
+    kind: caseUpdateKind,
     body: v.optional(v.string()),
     photoIds: v.optional(v.array(v.id("_storage"))),
     statusFrom: v.optional(caseStatus),
@@ -154,45 +182,67 @@ export default defineSchema({
   caseCommitments: defineTable({
     caseId: v.id("cases"),
     userId: v.id("users"),
-    kind: v.union(
-      v.literal("rescue"),
-      v.literal("foster"),
-      v.literal("transport"),
-      v.literal("funding"),
-      v.literal("medical"),
-      v.literal("feeding"),
-    ),
+    kind: commitmentKind,
     note: v.optional(v.string()),
-    status: v.union(
-      v.literal("offered"),
-      v.literal("accepted"),
-      v.literal("declined"),
-      v.literal("fulfilled"),
-    ),
+    status: commitmentStatus,
   })
     .index("by_case", ["caseId"])
     .index("by_user", ["userId"])
     .index("by_case_and_user", ["caseId", "userId"]),
 
+  caseBookmarks: defineTable({
+    caseId: v.id("cases"),
+    userId: v.id("users"),
+  })
+    .index("by_user", ["userId"])
+    .index("by_case", ["caseId"])
+    .index("by_case_and_user", ["caseId", "userId"]),
+
+  pledges: defineTable({
+    caseId: v.id("cases"),
+    userId: v.id("users"),
+    amountMinor: v.number(),
+    currency: v.literal("INR"),
+    status: pledgeStatus,
+    note: v.optional(v.string()),
+    paymentRef: v.optional(v.string()),
+  })
+    .index("by_case", ["caseId"])
+    .index("by_user", ["userId"])
+    .index("by_case_and_user", ["caseId", "userId"]),
+
+  events: defineTable({
+    title: v.string(),
+    description: v.string(),
+    kind: eventKind,
+    orgId: v.optional(v.id("organizations")),
+    authorId: v.id("users"),
+    areaId: v.optional(v.id("areas")),
+    cityId: v.optional(v.id("cities")),
+    venue: v.string(),
+    geo: v.optional(geoPoint),
+    startsAt: v.number(),
+    endsAt: v.optional(v.number()),
+    photoIds: v.optional(v.array(v.id("_storage"))),
+    publishedAt: v.optional(v.number()),
+  })
+    .index("by_area_and_startsAt", ["areaId", "startsAt"])
+    .index("by_city_and_startsAt", ["cityId", "startsAt"])
+    .index("by_org", ["orgId"]),
+
   animals: defineTable({
     name: v.optional(v.string()),
     species,
     breed: v.optional(v.string()),
-    sex: v.union(v.literal("male"), v.literal("female"), v.literal("unknown")),
+    sex: animalSex,
     approxAgeMonths: v.optional(v.number()),
-    size: v.union(v.literal("small"), v.literal("medium"), v.literal("large")),
+    size: animalSize,
     photos: v.array(v.id("_storage")),
     description: v.string(),
     sterilized: v.optional(v.boolean()),
     vaccinated: v.optional(v.boolean()),
     medicalNotes: v.optional(v.string()),
-    status: v.union(
-      v.literal("shelter"),
-      v.literal("foster"),
-      v.literal("adopted"),
-      v.literal("released"),
-      v.literal("deceased"),
-    ),
+    status: animalStatus,
     guardianUserId: v.optional(v.id("users")),
     guardianOrgId: v.optional(v.id("organizations")),
     originCaseId: v.optional(v.id("cases")),
@@ -205,14 +255,7 @@ export default defineSchema({
     animalId: v.id("animals"),
     applicantId: v.id("users"),
     orgId: v.optional(v.id("organizations")),
-    status: v.union(
-      v.literal("submitted"),
-      v.literal("reviewing"),
-      v.literal("home_check"),
-      v.literal("approved"),
-      v.literal("rejected"),
-      v.literal("completed"),
-    ),
+    status: adoptionStatus,
     answers: v.record(v.string(), v.string()),
     decidedBy: v.optional(v.id("users")),
     decidedAt: v.optional(v.number()),
@@ -241,28 +284,29 @@ export default defineSchema({
   posts: defineTable({
     authorId: v.id("users"),
     orgId: v.optional(v.id("organizations")),
-    kind: v.union(
-      v.literal("update"),
-      v.literal("story"),
-      v.literal("alert"),
-      v.literal("thanks"),
-    ),
+    kind: postKind,
+    category: v.optional(postCategory),
     body: v.string(),
     photoIds: v.optional(v.array(v.id("_storage"))),
     caseId: v.optional(v.id("cases")),
     animalId: v.optional(v.id("animals")),
     cityId: v.optional(v.id("cities")),
-    visibility: v.union(v.literal("public"), v.literal("followers")),
+    areaId: v.optional(v.id("areas")),
+    likeCount: v.optional(v.number()),
+    commentCount: v.optional(v.number()),
+    visibility: postVisibility,
   })
     .index("by_author", ["authorId"])
     .index("by_org", ["orgId"])
-    .index("by_city", ["cityId"]),
+    .index("by_city", ["cityId"])
+    .index("by_area", ["areaId"]),
 
   comments: defineTable({
     targetType,
     targetId: v.string(),
     authorId: v.id("users"),
     body: v.string(),
+    likeCount: v.optional(v.number()),
     parentId: v.optional(v.id("comments")),
   })
     .index("by_target", ["targetType", "targetId"])
@@ -272,7 +316,7 @@ export default defineSchema({
     userId: v.id("users"),
     targetType,
     targetId: v.string(),
-    kind: v.union(v.literal("care"), v.literal("helpful"), v.literal("thanks")),
+    kind: reactionKind,
   })
     .index("by_target", ["targetType", "targetId"])
     .index("by_user_and_target", ["userId", "targetType", "targetId"]),
@@ -287,6 +331,7 @@ export default defineSchema({
 
   alertSubscriptions: defineTable({
     userId: v.id("users"),
+    areaId: v.optional(v.id("areas")),
     center: geoPoint,
     radiusKm: v.number(),
     species: v.optional(v.array(species)),
@@ -306,12 +351,19 @@ export default defineSchema({
 
   notifications: defineTable({
     userId: v.id("users"),
+    category: notificationCategory,
     kind: v.string(),
     title: v.string(),
     body: v.string(),
+    caseId: v.optional(v.id("cases")),
+    actorId: v.optional(v.id("users")),
+    photoId: v.optional(v.id("_storage")),
     link: v.optional(v.string()),
     readAt: v.optional(v.number()),
-  }).index("by_user", ["userId"]),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_and_readAt", ["userId", "readAt"])
+    .index("by_user_and_category", ["userId", "category"]),
 
   contentReports: defineTable({
     targetType,
@@ -319,7 +371,7 @@ export default defineSchema({
     reporterId: v.id("users"),
     reason: v.string(),
     detail: v.optional(v.string()),
-    status: v.union(v.literal("open"), v.literal("actioned"), v.literal("dismissed")),
+    status: contentReportStatus,
     handledBy: v.optional(v.id("users")),
   })
     .index("by_status", ["status"])
