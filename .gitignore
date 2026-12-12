@@ -49,4 +49,13 @@ yarn-error.log*
 pnpm-debug.log*
 
 # local agent config
-.commandcode/
+.commandcode/*
+!.commandcode/agents/
+!.commandcode/agents/**
+.commandcode/taste/
+
+# local-only agent (depends on the untracked Stitch reference)
+.commandcode/agents/design-fidelity.md
+
+# local design reference pulled from Google Stitch
+design/
