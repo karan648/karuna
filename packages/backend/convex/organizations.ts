@@ -2,6 +2,8 @@ import { ConvexError, v } from "convex/values";
 
 import { mutation, query } from "./_generated/server";
 import { getCurrentUser, requireOrgRole, requireStaff, requireUser } from "./lib/authz";
+import { geoPoint, orgKind, orgRole } from "./lib/validators";
+import { distanceKm, isActiveCase } from "@karuna/shared";
 
 export const list = query({
   args: { cityId: v.optional(v.id("cities")) },
@@ -36,6 +38,7 @@ export const getBySlug = query({
     if (org === null) return null;
 
     const cities = await Promise.all(org.cityIds.map((id) => ctx.db.get(id)));
+    const areas = await Promise.all((org.areaIds ?? []).map((id) => ctx.db.get(id)));
     const members = await ctx.db
       .query("orgMembers")
       .withIndex("by_org", (q) => q.eq("orgId", org._id))
@@ -45,6 +48,7 @@ export const getBySlug = query({
       ...org,
       verified: org.verifiedAt !== undefined,
       cities: cities.filter((c) => c !== null),
+      areas: areas.filter((a) => a !== null),
       memberCount: members.filter((m) => m.status === "active").length,
     };
   },
@@ -54,19 +58,28 @@ export const register = mutation({
   args: {
     name: v.string(),
     slug: v.string(),
-    kind: v.union(
-      v.literal("ngo"),
-      v.literal("shelter"),
-      v.literal("clinic"),
-      v.literal("collective"),
-    ),
+    kind: orgKind,
     about: v.string(),
     contact: v.string(),
     website: v.optional(v.string()),
     cityIds: v.array(v.id("cities")),
+    areaIds: v.optional(v.array(v.id("areas"))),
+    address: v.optional(v.string()),
+    geo: v.optional(geoPoint),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+
+    for (const cityId of args.cityIds) {
+      if ((await ctx.db.get(cityId)) === null) {
+        throw new ConvexError({ code: "NOT_FOUND", message: "City not found." });
+      }
+    }
+    for (const areaId of args.areaIds ?? []) {
+      if ((await ctx.db.get(areaId)) === null) {
+        throw new ConvexError({ code: "NOT_FOUND", message: "Area not found." });
+      }
+    }
 
     const slug = args.slug
       .toLowerCase()
@@ -94,6 +107,9 @@ export const register = mutation({
       contact: args.contact.trim().slice(0, 200),
       website: args.website?.trim(),
       cityIds: args.cityIds,
+      areaIds: args.areaIds,
+      address: args.address?.trim().slice(0, 240),
+      geo: args.geo,
       createdBy: user._id,
     });
 
@@ -160,12 +176,7 @@ export const changeMemberRole = mutation({
   args: {
     orgId: v.id("organizations"),
     userId: v.id("users"),
-    role: v.union(
-      v.literal("owner"),
-      v.literal("admin"),
-      v.literal("responder"),
-      v.literal("member"),
-    ),
+    role: orgRole,
   },
   handler: async (ctx, args) => {
     await requireOrgRole(ctx, args.orgId, ["owner", "admin"]);
@@ -201,7 +212,7 @@ export const openCases = query({
 
     const unassigned = (await ctx.db.query("cases").collect()).filter(
       (c) =>
-        c.status === "open" &&
+        isActiveCase(c.status) &&
         (c.cityId === undefined || cityIds.has(String(c.cityId))),
     );
 
@@ -231,5 +242,29 @@ export const mine = query({
         kind: org.kind,
         verified: org.verifiedAt !== undefined,
       }));
+  },
+});
+
+/** Verified shelters/clinics with a pin, nearest first, for the case-log distance rows. */
+export const nearbyShelters = query({
+  args: { geo: geoPoint, limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(args.limit ?? 5, 20);
+    const orgs = (await ctx.db.query("organizations").collect()).filter(
+      (org) => org.verifiedAt !== undefined && org.geo !== undefined,
+    );
+
+    return orgs
+      .map((org) => ({
+        _id: org._id,
+        name: org.name,
+        slug: org.slug,
+        kind: org.kind,
+        address: org.address,
+        geo: org.geo!,
+        distanceKm: distanceKm(args.geo, org.geo!),
+      }))
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, limit);
   },
 });

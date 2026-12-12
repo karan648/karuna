@@ -34,7 +34,7 @@ import { colors, radius, spacing, typography, urgencyColor } from "@karuna/ui";
 
 type Photo = { uri: string; storageId?: string };
 
-const STEPS = ["Photos", "Condition", "Urgency", "Location", "Review"] as const;
+const STEPS = ["Photos", "Condition", "Urgency", "Location", "Contacts", "Review"] as const;
 
 export default function NewCaseScreen() {
   const router = useRouter();
@@ -52,6 +52,8 @@ export default function NewCaseScreen() {
   const [landmark, setLandmark] = useState("");
   const [anonymous, setAnonymous] = useState(false);
   const [geo, setGeo] = useState<{ lat: number; lng: number } | null>(null);
+  const [reporterPhone, setReporterPhone] = useState("");
+  const [backupPhone, setBackupPhone] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function pickPhotos() {
@@ -137,6 +139,8 @@ export default function NewCaseScreen() {
         address: address.trim() || "Location shared as an approximate pin",
         landmark: landmark.trim() || undefined,
         anonymous,
+        reporterPhone: reporterPhone.trim() || undefined,
+        backupPhone: backupPhone.trim() || undefined,
       });
       router.replace(`/case/${caseId}`);
     } catch (error) {
@@ -155,7 +159,6 @@ export default function NewCaseScreen() {
       : step === 3
         ? geo !== null
         : true;
-
   return (
     <View style={styles.screen}>
       <View style={styles.progressRow}>
@@ -316,6 +319,38 @@ export default function NewCaseScreen() {
 
         {step === 4 && (
           <View style={{ gap: spacing.md }}>
+            <Text style={styles.help}>
+              Add a number so responders can coordinate a pickup.
+            </Text>
+            <Text style={styles.label}>Your phone number</Text>
+            <TextInput
+              value={reporterPhone}
+              onChangeText={setReporterPhone}
+              keyboardType="phone-pad"
+              placeholder="+91 98201 55432"
+              style={styles.input}
+              placeholderTextColor="#A8A49A"
+            />
+            <Text style={styles.help}>
+              Shown only to people who commit to help. The public never sees it.
+            </Text>
+            <Text style={styles.label}>Backup number (optional)</Text>
+            <TextInput
+              value={backupPhone}
+              onChangeText={setBackupPhone}
+              keyboardType="phone-pad"
+              placeholder="+91 98204 11223"
+              style={styles.input}
+              placeholderTextColor="#A8A49A"
+            />
+            <Text style={styles.help}>
+              Use this if you may leave the spot before a responder arrives.
+            </Text>
+          </View>
+        )}
+
+        {step === 5 && (
+          <View style={{ gap: spacing.md }}>
             <View style={styles.reviewCard}>
               <Text style={styles.reviewTitle}>
                 {title.trim() || `${SPECIES_META[species].label} — ${CONDITION_META[condition].label}`}
@@ -329,6 +364,11 @@ export default function NewCaseScreen() {
               )}
               <Text style={styles.reviewMeta}>{landmark || address || "No address given"}</Text>
               <Text style={styles.reviewMeta}>{photos.length} photo(s)</Text>
+              <Text style={styles.reviewMeta}>
+                {reporterPhone.trim()
+                  ? `Contact ${reporterPhone.trim()}`
+                  : "No contact phone added"}
+              </Text>
             </View>
 
             <View style={styles.switchRow}>

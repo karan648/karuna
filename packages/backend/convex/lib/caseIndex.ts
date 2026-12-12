@@ -8,6 +8,7 @@ export type CaseFilters = {
   urgency?: string;
   species?: string;
   cityId?: string;
+  areaId?: string;
 };
 
 export const caseIndex = new GeospatialIndex<
@@ -17,6 +18,7 @@ export const caseIndex = new GeospatialIndex<
     urgency: string;
     species: string;
     cityId: string;
+    areaId: string;
   }
 >(components.geospatial, {});
 
@@ -26,6 +28,7 @@ export function caseFilterKeys(caseDoc: Doc<"cases">) {
     urgency: caseDoc.urgency,
     species: caseDoc.species,
     cityId: caseDoc.cityId ?? "none",
+    areaId: caseDoc.areaId ?? "none",
   };
 }
 
@@ -67,17 +70,22 @@ export function toPublicCase(caseDoc: Doc<"cases">, exactLocation: boolean) {
     condition: caseDoc.condition,
     urgency: caseDoc.urgency,
     status: caseDoc.status,
+    caseCode: caseDoc.caseCode,
     photoIds: caseDoc.photoIds,
     geo: exactLocation ? caseDoc.geo : caseDoc.geoFuzzed,
     exactLocation,
+    geoSource: caseDoc.geoSource,
     address: caseDoc.address,
     landmark: caseDoc.landmark,
     cityId: caseDoc.cityId,
+    areaId: caseDoc.areaId,
     anonymous: caseDoc.anonymous,
     reporterId: caseDoc.anonymous && !exactLocation ? undefined : caseDoc.reporterId,
     assignedOrgId: caseDoc.assignedOrgId,
     assignedUserId: caseDoc.assignedUserId,
-    resolvedAt: caseDoc.resolvedAt,
+    customStatus: caseDoc.customStatus,
+    lastActivityAt: caseDoc.lastActivityAt,
+    closedAt: caseDoc.closedAt,
     animalId: caseDoc.animalId,
   };
 }

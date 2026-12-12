@@ -12,6 +12,8 @@ export default function MeScreen() {
   const { signOut } = useAuthActions();
   const me = useQuery(api.users.me);
   const myCases = useQuery(api.cases.mine);
+  const areas = useQuery(api.areas.list, {});
+  const area = areas?.find((row) => row._id === me?.homeAreaId);
 
   if (isLoading) {
     return (
@@ -49,7 +51,29 @@ export default function MeScreen() {
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>{me?.name ?? "Community member"}</Text>
           {me?.handle ? <Text style={styles.secondary}>@{me.handle}</Text> : null}
+          {area ? <Text style={styles.secondary}>{area.name}</Text> : null}
+          {me?.accountType ? (
+            <Text style={styles.secondary}>
+              {me.accountType === "organization" ? "NGO or shelter" : "Community rescuer"}
+            </Text>
+          ) : null}
+          {me?.phone ? <Text style={styles.secondary}>{me.phone}</Text> : null}
         </View>
+      </View>
+
+      <View style={styles.actionRow}>
+        <Pressable
+          style={styles.actionButton}
+          onPress={() => router.push("/notifications" as never)}
+        >
+          <Text style={styles.actionText}>Notifications</Text>
+        </Pressable>
+        <Pressable style={styles.actionButton} onPress={() => router.push("/nearby" as never)}>
+          <Text style={styles.actionText}>Nearby list</Text>
+        </Pressable>
+        <Pressable style={styles.actionButton} onPress={() => router.push("/settings" as never)}>
+          <Text style={styles.actionText}>Settings</Text>
+        </Pressable>
       </View>
 
       <View style={styles.statsRow}>
@@ -122,6 +146,17 @@ const styles = StyleSheet.create({
   title: { ...typography.title, color: colors.brand.primary },
   secondary: { ...typography.caption, color: colors.text.secondary },
   statsRow: { flexDirection: "row", gap: spacing.sm },
+  actionRow: { flexDirection: "row", gap: spacing.sm },
+  actionButton: {
+    flex: 1,
+    backgroundColor: colors.surface.base,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.surface.border,
+    padding: spacing.md,
+    alignItems: "center",
+  },
+  actionText: { ...typography.caption, color: colors.brand.primary, fontWeight: "700" },
   stat: {
     flex: 1,
     backgroundColor: colors.surface.base,

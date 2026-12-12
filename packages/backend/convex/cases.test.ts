@@ -35,7 +35,8 @@ function buildCase(args: { reporterId: string; urgency?: "critical" | "low" }) {
     address: "Bengaluru, Karnataka",
     reporterId: args.reporterId as never,
     anonymous: false,
-    status: "open" as const,
+    caseCode: "KA-1001",
+    status: "reported" as const,
   };
 }
 

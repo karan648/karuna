@@ -3,15 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { requireStaff, requireUser } from "./lib/authz";
 import { rateLimiter } from "./lib/rateLimits";
-
-const targetType = v.union(
-  v.literal("case"),
-  v.literal("post"),
-  v.literal("tip"),
-  v.literal("animal"),
-  v.literal("org"),
-  v.literal("user"),
-);
+import { targetType } from "./lib/validators";
 
 export const report = mutation({
   args: {

@@ -35,6 +35,13 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="signin" options={{ presentation: "modal" }} />
+        <Stack.Screen name="nearby" options={{ headerShown: true, title: "Nearby" }} />
+        <Stack.Screen name="events" options={{ headerShown: true, title: "Events" }} />
+        <Stack.Screen name="settings" options={{ headerShown: true, title: "Settings" }} />
+        <Stack.Screen name="search" options={{ headerShown: true, title: "Search" }} />
+        <Stack.Screen name="notifications" options={{ headerShown: false }} />
+        <Stack.Screen name="post/new" options={{ headerShown: true, title: "New post" }} />
+        <Stack.Screen name="case/new" options={{ headerShown: true, title: "Report a case" }} />
         <Stack.Screen name="case/[id]" options={{ headerShown: true, title: "Case" }} />
       </Stack>
     </ConvexAuthProvider>

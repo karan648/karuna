@@ -3,19 +3,13 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getCurrentUser, requireUser } from "./lib/authz";
 import { rateLimiter } from "./lib/rateLimits";
+import { commitmentKind } from "./lib/validators";
 import { enqueueUserNotification } from "./notifications";
 
 export const offer = mutation({
   args: {
     caseId: v.id("cases"),
-    kind: v.union(
-      v.literal("rescue"),
-      v.literal("foster"),
-      v.literal("transport"),
-      v.literal("funding"),
-      v.literal("medical"),
-      v.literal("feeding"),
-    ),
+    kind: commitmentKind,
     note: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -57,12 +51,23 @@ export const offer = mutation({
       status: "offered",
     });
 
+    await ctx.db.patch(args.caseId, { lastActivityAt: Date.now() });
+    await ctx.db.insert("caseUpdates", {
+      caseId: args.caseId,
+      authorId: user._id,
+      kind: "commitment",
+      body: `${user.name ?? "A community member"} offered to help with ${args.kind.replace(/_/g, " ")}.`,
+    });
+
     if (caseDoc.reporterId !== user._id) {
       await enqueueUserNotification(ctx, {
         userId: caseDoc.reporterId,
+        category: "my_case",
         kind: "commitment_offered",
         title: "Someone offered to help",
         body: `${user.name ?? "A community member"} can help with "${caseDoc.title}".`,
+        caseId: args.caseId,
+        actorId: user._id,
         link: `/cases/${args.caseId}`,
       });
     }
@@ -116,6 +121,7 @@ export const respond = mutation({
 
     await enqueueUserNotification(ctx, {
       userId: commitment.userId,
+      category: "my_case",
       kind: "commitment_answered",
       title:
         args.status === "accepted"
@@ -124,6 +130,8 @@ export const respond = mutation({
             ? "Your offer was declined"
             : "Offer marked as fulfilled",
       body: `Update on "${caseDoc.title}".`,
+      caseId: caseDoc._id,
+      actorId: user._id,
       link: `/cases/${caseDoc._id}`,
     });
   },

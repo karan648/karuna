@@ -15,27 +15,37 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Nearby",
+          title: "Feed",
+          headerShown: false,
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="list" color={String(color)} size={size} />
+            <Ionicons name="newspaper-outline" color={String(color)} size={size} />
           ),
         }}
       />
       <Tabs.Screen
         name="map"
         options={{
-          title: "Map",
+          title: "Radar",
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="map" color={String(color)} size={size} />
+            <Ionicons name="compass-outline" color={String(color)} size={size} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="chats"
+        options={{
+          title: "Chats",
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="chatbubbles-outline" color={String(color)} size={size} />
           ),
         }}
       />
       <Tabs.Screen
         name="me"
         options={{
-          title: "Me",
+          title: "Profile",
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="person" color={String(color)} size={size} />
+            <Ionicons name="person-outline" color={String(color)} size={size} />
           ),
         }}
       />

@@ -82,3 +82,45 @@ export async function canSeeExactLocation(
 
   return commitment !== null;
 }
+
+/** Reporter, assigned responder, staff, or a non-member responder of the assigned org. */
+export async function canManageCase(
+  ctx: QueryCtx,
+  caseDoc: Doc<"cases">,
+  user: Doc<"users"> | null,
+): Promise<boolean> {
+  if (user === null) return false;
+  if (caseDoc.reporterId === user._id) return true;
+  if (caseDoc.assignedUserId === user._id) return true;
+  if (user.role === "moderator" || user.role === "admin") return true;
+
+  if (caseDoc.assignedOrgId !== undefined) {
+    const membership = await ctx.db
+      .query("orgMembers")
+      .withIndex("by_org_and_user", (q) =>
+        q.eq("orgId", caseDoc.assignedOrgId!).eq("userId", user._id),
+      )
+      .unique();
+    return (
+      membership !== null &&
+      membership.status === "active" &&
+      membership.role !== "member"
+    );
+  }
+
+  return false;
+}
+
+export async function requireCaseManager(
+  ctx: QueryCtx,
+  caseDoc: Doc<"cases">,
+): Promise<Doc<"users">> {
+  const user = await requireUser(ctx);
+  if (!(await canManageCase(ctx, caseDoc, user))) {
+    throw new ConvexError({
+      code: "FORBIDDEN",
+      message: "You cannot update this case.",
+    });
+  }
+  return user;
+}
